@@ -1,0 +1,71 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Stack 2 - IAM con minimo privilegio para que las EC2 descarguen la app y suban logs a S3
+
+Parameters:
+  Owner:
+    Type: String
+    Description: Nombre-Apellido de quien desarrolla el stack
+    Default: Leonardo-Geney
+
+Resources:
+  EC2S3Policy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub Policy-EC2-S3-${Owner}
+      Description: Solo descargar desde app/ y solo subir a logs/
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DescargarAplicacion
+            Effect: Allow
+            Action: s3:GetObject
+            Resource: !Sub
+              - ${BucketArn}/app/*
+              - BucketArn: !ImportValue ExamenCC-BucketArn
+          - Sid: SubirLogs
+            Effect: Allow
+            Action: s3:PutObject
+            Resource: !Sub
+              - ${BucketArn}/logs/*
+              - BucketArn: !ImportValue ExamenCC-BucketArn
+
+  EC2Role:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub Role-EC2-${Owner}
+      Description: Rol que asumen las instancias EC2 (estatica y del ASG)
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Ref EC2S3Policy
+      Tags:
+        - Key: Name
+          Value: !Sub Role-EC2-${Owner}
+
+  EC2InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      InstanceProfileName: !Sub InstanceProfile-EC2-${Owner}
+      Roles:
+        - !Ref EC2Role
+
+Outputs:
+  InstanceProfileName:
+    Description: Instance Profile para las EC2
+    Value: !Ref EC2InstanceProfile
+    Export:
+      Name: ExamenCC-InstanceProfileName
+  InstanceProfileArn:
+    Description: ARN del Instance Profile
+    Value: !GetAtt EC2InstanceProfile.Arn
+  RoleArn:
+    Description: ARN del rol de las EC2
+    Value: !GetAtt EC2Role.Arn
+  PolicyArn:
+    Description: ARN de la politica personalizada
+    Value: !Ref EC2S3Policy
