@@ -1,0 +1,54 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Stack 1 - S3 Storage privado para la aplicacion web (app/) y los logs (logs/deploy/, logs/debug/)
+
+Parameters:
+  BucketName:
+    Type: String
+    Description: Nombre unico del bucket, en minusculas (ej. s3-leonardo-geney-cloud-ufpso)
+    Default: s3-leonardo-geney-cloud-ufpso
+  Owner:
+    Type: String
+    Description: Nombre-Apellido de quien desarrolla el stack
+    Default: Leonardo-Geney
+
+Resources:
+  AppBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Ref BucketName
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      Tags:
+        - Key: Name
+          Value: !Sub S3-${Owner}
+
+Outputs:
+  BucketName:
+    Description: Nombre del bucket
+    Value: !Ref AppBucket
+    Export:
+      Name: ExamenCC-BucketName
+  BucketArn:
+    Description: ARN del bucket
+    Value: !GetAtt AppBucket.Arn
+    Export:
+      Name: ExamenCC-BucketArn
+  AppPath:
+    Description: Ruta de la aplicacion web
+    Value: !Sub s3://${AppBucket}/app/
+  DeployLogsPath:
+    Description: Ruta de los logs de despliegue
+    Value: !Sub s3://${AppBucket}/logs/deploy/
+  DebugLogsPath:
+    Description: Ruta de los logs de depuracion
+    Value: !Sub s3://${AppBucket}/logs/debug/
