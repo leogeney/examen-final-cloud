@@ -1,0 +1,129 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Stack 4 - EC2 estatica con Elastic IP que despliega la web desde S3 y deja logs en S3
+
+Parameters:
+  Owner:
+    Type: String
+    Description: Nombre-Apellido de quien desarrolla el stack
+    Default: Leonardo-Geney
+  SubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Description: Subred publica donde se lanza la instancia
+  InstanceType:
+    Type: String
+    Default: t3.micro
+    AllowedValues:
+      - t2.micro
+      - t3.micro
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+  AppKey:
+    Type: String
+    Description: Ruta del zip dentro del bucket
+    Default: app/app.zip
+
+Resources:
+  StaticInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref LatestAmiId
+      InstanceType: !Ref InstanceType
+      SubnetId: !Ref SubnetId
+      SecurityGroupIds:
+        - !ImportValue ExamenCC-EC2SGId
+      IamInstanceProfile: !ImportValue ExamenCC-InstanceProfileName
+      Tags:
+        - Key: Name
+          Value: !Sub EC2-${Owner}
+      UserData:
+        Fn::Base64: !Sub
+          - |
+            #!/bin/bash
+            BUCKET="${BucketName}"
+            APP_KEY="${AppKey}"
+            export AWS_DEFAULT_REGION="${AWS::Region}"
+            DEPLOY_LOG=/var/log/app-deploy.log
+            DEBUG_LOG=/var/log/app-debug.log
+            exec > >(tee -a $DEPLOY_LOG) 2>&1
+            log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1"; }
+
+            log "Inicio del despliegue"
+            TOKEN=$(curl -s -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 21600")
+            meta() { curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/$1; }
+            INSTANCE_ID=$(meta instance-id)
+            AZ=$(meta placement/availability-zone)
+            PRIVATE_IP=$(meta local-ipv4)
+            log "Instance ID: $INSTANCE_ID | Zona: $AZ | IP privada: $PRIVATE_IP"
+
+            log "Instalando Apache y unzip"
+            dnf install -y httpd unzip
+            systemctl enable --now httpd
+
+            log "Descargando s3://$BUCKET/$APP_KEY"
+            aws s3 cp "s3://$BUCKET/$APP_KEY" /tmp/app.zip
+            unzip -o /tmp/app.zip -d /var/www/html
+            log "Aplicacion publicada en /var/www/html"
+
+            log "Esperando a que la Elastic IP quede asociada"
+            sleep 60
+            PUBLIC_IP=$(meta public-ipv4)
+            FECHA=$(date '+%Y-%m-%d %H:%M:%S %Z')
+
+            cat > /var/www/html/status.html <<EOF
+            <!DOCTYPE html>
+            <html lang="es"><head><meta charset="utf-8"><title>Status</title></head>
+            <body style="font-family:sans-serif">
+            <h1>Estado de la EC2 estatica</h1>
+            <ul>
+            <li>Instance ID: $INSTANCE_ID</li>
+            <li>Zona: $AZ</li>
+            <li>IP privada: $PRIVATE_IP</li>
+            <li>IP publica (Elastic IP): $PUBLIC_IP</li>
+            <li>Fecha de despliegue: $FECHA</li>
+            </ul>
+            </body></html>
+            EOF
+            log "status.html generado. IP publica: $PUBLIC_IP"
+
+            {
+              echo "=== Debug $INSTANCE_ID $FECHA ==="
+              echo "--- systemctl status httpd ---"; systemctl status httpd --no-pager
+              echo "--- Respuesta local ---"; curl -s -o /dev/null -w "HTTP %{http_code}\n" http://localhost/
+              echo "--- Archivos publicados ---"; ls -la /var/www/html
+              echo "--- cloud-init-output.log ---"; tail -n 50 /var/log/cloud-init-output.log
+            } > $DEBUG_LOG 2>&1
+
+            STAMP=$(date '+%Y%m%d-%H%M%S')
+            log "Subiendo logs a S3"
+            aws s3 cp $DEBUG_LOG "s3://$BUCKET/logs/debug/$INSTANCE_ID-$STAMP.log"
+            aws s3 cp $DEPLOY_LOG "s3://$BUCKET/logs/deploy/$INSTANCE_ID-$STAMP.log"
+          - BucketName: !ImportValue ExamenCC-BucketName
+
+  StaticEIP:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      Tags:
+        - Key: Name
+          Value: !Sub EIP-${Owner}
+
+  StaticEIPAssociation:
+    Type: AWS::EC2::EIPAssociation
+    Properties:
+      AllocationId: !GetAtt StaticEIP.AllocationId
+      InstanceId: !Ref StaticInstance
+
+Outputs:
+  InstanceId:
+    Description: ID de la instancia
+    Value: !Ref StaticInstance
+  ElasticIP:
+    Description: Direccion IP publica estatica
+    Value: !Ref StaticEIP
+  WebsiteURL:
+    Description: Sitio web publicado
+    Value: !Sub http://${StaticEIP}
+  StatusURL:
+    Description: Pagina de estado
+    Value: !Sub http://${StaticEIP}/status.html
