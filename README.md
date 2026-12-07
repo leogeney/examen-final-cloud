@@ -7,7 +7,7 @@ Infraestructura de CloudComputing Electiva S.A. creada con CloudFormation y desp
 | Integrante | Código | Responsable de |
 |---|---|---|
 | Leonardo Geney | 0192210 | s3.yml, iam.yml, ec2.yml, deploy.yml |
-| Jesús Ojeda | CODIGO | security.yml, alb-asg.yml, automation.yml, destroy.yml |
+| Jesús Ojeda | 0192136 | security.yml, alb-asg.yml, automation.yml, destroy.yml |
 
 ## Estructura
 
