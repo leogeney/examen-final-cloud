@@ -1,0 +1,175 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Stack 6 - Acciones programadas de escalado y version 2 del Launch Template aplicada al ASG
+
+Parameters:
+  Owner:
+    Type: String
+    Description: Nombre-Apellido de quien desarrolla el stack
+    Default: Jesus-Ojeda
+  TimeZone:
+    Type: String
+    Default: America/Bogota
+
+Resources:
+  # --- Dos acciones programadas de incremento ---
+  ScaleUpManana:
+    Type: AWS::AutoScaling::ScheduledAction
+    Properties:
+      AutoScalingGroupName: !ImportValue ExamenCC-ASGName
+      Recurrence: 0 7 * * 1-5
+      TimeZone: !Ref TimeZone
+      MinSize: 2
+      MaxSize: 4
+      DesiredCapacity: 3
+
+  ScaleUpMediodia:
+    Type: AWS::AutoScaling::ScheduledAction
+    Properties:
+      AutoScalingGroupName: !ImportValue ExamenCC-ASGName
+      Recurrence: 0 12 * * 1-5
+      TimeZone: !Ref TimeZone
+      MinSize: 2
+      MaxSize: 4
+      DesiredCapacity: 4
+
+  # --- Dos acciones programadas de reduccion ---
+  ScaleDownTarde:
+    Type: AWS::AutoScaling::ScheduledAction
+    Properties:
+      AutoScalingGroupName: !ImportValue ExamenCC-ASGName
+      Recurrence: 0 15 * * 1-5
+      TimeZone: !Ref TimeZone
+      MinSize: 2
+      MaxSize: 4
+      DesiredCapacity: 3
+
+  ScaleDownNoche:
+    Type: AWS::AutoScaling::ScheduledAction
+    Properties:
+      AutoScalingGroupName: !ImportValue ExamenCC-ASGName
+      Recurrence: 0 19 * * 1-5
+      TimeZone: !Ref TimeZone
+      MinSize: 2
+      MaxSize: 4
+      DesiredCapacity: 2
+
+  # --- Version 2 del Launch Template ---
+  # El Launch Template vive en alb-asg.yml; esta Lambda crea su version 2
+  # (cambia APP_VERSION="v1" por "v2" en el UserData), hace que el ASG la use
+  # y lanza un Instance Refresh para reemplazar las instancias.
+  LTVersionFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: CrearVersionLTyActualizarASG
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ec2:DescribeLaunchTemplates
+                  - ec2:DescribeLaunchTemplateVersions
+                  - ec2:CreateLaunchTemplateVersion
+                  - ec2:RunInstances
+                  - ec2:CreateTags
+                  - autoscaling:DescribeAutoScalingGroups
+                  - autoscaling:UpdateAutoScalingGroup
+                  - autoscaling:StartInstanceRefresh
+                Resource: '*'
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: ec2.amazonaws.com
+      Tags:
+        - Key: Name
+          Value: !Sub Role-LTv2-${Owner}
+
+  LTVersionFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub LTv2-${Owner}
+      Runtime: python3.12
+      Handler: index.handler
+      Timeout: 120
+      Role: !GetAtt LTVersionFunctionRole.Arn
+      Code:
+        ZipFile: |
+          import base64
+          import boto3
+          import cfnresponse
+
+          ec2 = boto3.client('ec2')
+          autoscaling = boto3.client('autoscaling')
+          MARCA_V1 = 'APP_VERSION="v1"'
+          MARCA_V2 = 'APP_VERSION="v2"'
+
+
+          def handler(event, context):
+              props = event['ResourceProperties']
+              lt_id = props['LaunchTemplateId']
+              asg_name = props['AutoScalingGroupName']
+              physical_id = lt_id + '-v2'
+              try:
+                  if event['RequestType'] in ('Create', 'Update'):
+                      base = ec2.describe_launch_template_versions(
+                          LaunchTemplateId=lt_id, Versions=['1']
+                      )['LaunchTemplateVersions'][0]
+                      user_data = base64.b64decode(base['LaunchTemplateData']['UserData']).decode()
+                      if MARCA_V1 not in user_data:
+                          raise ValueError('No se encontro APP_VERSION="v1" en el UserData de la version 1')
+                      nuevo = user_data.replace(MARCA_V1, MARCA_V2)
+                      version = ec2.create_launch_template_version(
+                          LaunchTemplateId=lt_id,
+                          SourceVersion='1',
+                          VersionDescription='Version 2 - creada por automation.yml',
+                          LaunchTemplateData={'UserData': base64.b64encode(nuevo.encode()).decode()},
+                      )['LaunchTemplateVersion']['VersionNumber']
+                      autoscaling.update_auto_scaling_group(
+                          AutoScalingGroupName=asg_name,
+                          LaunchTemplate={'LaunchTemplateId': lt_id, 'Version': str(version)},
+                      )
+                      try:
+                          autoscaling.start_instance_refresh(
+                              AutoScalingGroupName=asg_name,
+                              Preferences={'MinHealthyPercentage': 50, 'InstanceWarmup': 120},
+                          )
+                      except Exception as e:
+                          print('Instance refresh no iniciado:', e)
+                      cfnresponse.send(event, context, cfnresponse.SUCCESS,
+                                       {'Version': str(version)}, physical_id)
+                  else:
+                      # Delete: no hay nada que borrar; responder SUCCESS para no bloquear destroy.yml
+                      cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, physical_id)
+              except Exception as e:
+                  print('Error:', e)
+                  cfnresponse.send(event, context, cfnresponse.FAILED, {'Error': str(e)}, physical_id)
+
+  LaunchTemplateV2:
+    Type: Custom::LaunchTemplateVersion
+    Properties:
+      ServiceToken: !GetAtt LTVersionFunction.Arn
+      ServiceTimeout: 300
+      LaunchTemplateId: !ImportValue ExamenCC-LaunchTemplateId
+      AutoScalingGroupName: !ImportValue ExamenCC-ASGName
+
+Outputs:
+  ScaleUpActions:
+    Description: Acciones programadas de incremento
+    Value: !Sub ${ScaleUpManana}, ${ScaleUpMediodia}
+  ScaleDownActions:
+    Description: Acciones programadas de reduccion
+    Value: !Sub ${ScaleDownTarde}, ${ScaleDownNoche}
+  LaunchTemplateVersionInUse:
+    Description: Version del Launch Template que usa ahora el ASG
+    Value: !GetAtt LaunchTemplateV2.Version
