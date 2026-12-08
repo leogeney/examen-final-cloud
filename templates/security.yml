@@ -1,0 +1,86 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Stack 3 - Security Groups para la EC2 publica, el ALB y las instancias del ASG
+
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: VPC donde se crean los Security Groups (la VPC por defecto)
+  Owner:
+    Type: String
+    Description: Nombre-Apellido de quien desarrolla el stack
+    Default: Jesus-Ojeda
+  SSHLocation:
+    Type: String
+    Description: IP con acceso SSH a la EC2 (tu IP/32). 127.0.0.1/32 = SSH cerrado
+    Default: 127.0.0.1/32
+
+Resources:
+  ALBSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub SG-ALB-${Owner}
+      GroupDescription: HTTP desde internet hacia el Application Load Balancer
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - Description: HTTP publico
+          IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: Name
+          Value: !Sub SG-ALB-${Owner}
+
+  EC2SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub SG-EC2-${Owner}
+      GroupDescription: HTTP publico hacia la EC2 estatica con Elastic IP
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - Description: HTTP publico
+          IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+        - Description: SSH solo desde una IP
+          IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: !Ref SSHLocation
+      Tags:
+        - Key: Name
+          Value: !Sub SG-EC2-${Owner}
+
+  WebSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub SG-Web-${Owner}
+      GroupDescription: HTTP solo desde el ALB hacia las instancias del ASG
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - Description: HTTP solo desde el SG del ALB
+          IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          SourceSecurityGroupId: !GetAtt ALBSecurityGroup.GroupId
+      Tags:
+        - Key: Name
+          Value: !Sub SG-Web-${Owner}
+
+Outputs:
+  EC2SecurityGroupId:
+    Description: Security Group de la EC2 estatica
+    Value: !GetAtt EC2SecurityGroup.GroupId
+    Export:
+      Name: ExamenCC-EC2SGId
+  ALBSecurityGroupId:
+    Description: Security Group del ALB
+    Value: !GetAtt ALBSecurityGroup.GroupId
+    Export:
+      Name: ExamenCC-ALBSGId
+  WebSecurityGroupId:
+    Description: Security Group de las instancias del ASG
+    Value: !GetAtt WebSecurityGroup.GroupId
+    Export:
+      Name: ExamenCC-WebSGId
