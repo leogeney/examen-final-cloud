@@ -1,0 +1,67 @@
+name: Destroy
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Escribe DESTROY para confirmar
+        required: true
+
+env:
+  OWNER1: Leonardo-Geney          # Integrante 1
+  OWNER2: Jesus-Ojeda          # Integrante 2
+
+jobs:
+  destroy:
+    name: Destroy
+    if: github.ref == 'refs/heads/main' && inputs.confirm == 'DESTROY'
+    runs-on: ubuntu-latest
+    environment: aws-prod
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}   # solo si usan AWS Academy
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Destroy Automation Stack
+        run: |
+          aws cloudformation delete-stack --stack-name Automation-$OWNER2
+          aws cloudformation wait stack-delete-complete --stack-name Automation-$OWNER2
+
+      - name: Destroy ALB-ASG Stack
+        run: |
+          aws cloudformation delete-stack --stack-name ALB-ASG-$OWNER2
+          aws cloudformation wait stack-delete-complete --stack-name ALB-ASG-$OWNER2
+
+      - name: Destroy EC2 Stack
+        run: |
+          aws cloudformation delete-stack --stack-name EC2-$OWNER1
+          aws cloudformation wait stack-delete-complete --stack-name EC2-$OWNER1
+
+      - name: Destroy Security Stack
+        run: |
+          aws cloudformation delete-stack --stack-name SecurityGroups-$OWNER2
+          aws cloudformation wait stack-delete-complete --stack-name SecurityGroups-$OWNER2
+
+      - name: Destroy IAM Stack
+        run: |
+          aws cloudformation delete-stack --stack-name IAM-$OWNER1
+          aws cloudformation wait stack-delete-complete --stack-name IAM-$OWNER1
+
+      - name: Empty S3 Bucket
+        run: |
+          BUCKET=$(aws cloudformation list-exports \
+            --query "Exports[?Name=='ExamenCC-BucketName'].Value" --output text)
+          if [ -n "$BUCKET" ] && [ "$BUCKET" != "None" ]; then
+            aws s3 rm s3://$BUCKET --recursive
+          else
+            echo "El bucket ya no existe"
+          fi
+
+      - name: Destroy S3 Stack
+        run: |
+          aws cloudformation delete-stack --stack-name S3-$OWNER1
+          aws cloudformation wait stack-delete-complete --stack-name S3-$OWNER1

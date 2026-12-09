@@ -1,0 +1,164 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Stack 5 - Application Load Balancer, Target Group, Launch Template, Auto Scaling Group y Warm Pool
+
+Parameters:
+  Owner:
+    Type: String
+    Description: Nombre-Apellido de quien desarrolla el stack (ALB y TG admiten maximo 32 caracteres en el nombre)
+    Default: Jesus-Ojeda
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  SubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: Dos subredes publicas en zonas de disponibilidad distintas
+  InstanceType:
+    Type: String
+    Default: t3.micro
+    AllowedValues:
+      - t2.micro
+      - t3.micro
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+
+Resources:
+  WebLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: !Sub LT-${Owner}
+      VersionDescription: Version 1 - despliegue inicial
+      LaunchTemplateData:
+        ImageId: !Ref LatestAmiId
+        InstanceType: !Ref InstanceType
+        IamInstanceProfile:
+          Name: !ImportValue ExamenCC-InstanceProfileName
+        SecurityGroupIds:
+          - !ImportValue ExamenCC-WebSGId
+        UserData:
+          Fn::Base64: !Sub
+            - |
+              #!/bin/bash
+              # El Warm Pool apaga la instancia sin esperar al UserData, asi que el
+              # despliegue se guarda como script "per-boot": cloud-init lo repite en cada arranque.
+              mkdir -p /var/lib/cloud/scripts/per-boot
+              cat > /var/lib/cloud/scripts/per-boot/web-setup.sh <<'SCRIPT'
+              #!/bin/bash
+              APP_VERSION="v1"
+              BUCKET="${BucketName}"
+              export AWS_DEFAULT_REGION="${AWS::Region}"
+              LOG=/var/log/app-deploy.log
+              exec >> $LOG 2>&1
+              echo "[$(date '+%Y-%m-%d %H:%M:%S')] Inicio web-setup, version $APP_VERSION"
+              rpm -q httpd >/dev/null || dnf install -y httpd
+              systemctl enable --now httpd
+              TOKEN=$(curl -s -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+              meta() { curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/$1; }
+              INSTANCE_ID=$(meta instance-id)
+              AZ=$(meta placement/availability-zone)
+              PRIVATE_IP=$(meta local-ipv4)
+              cat > /var/www/html/index.html <<EOF
+              <!DOCTYPE html>
+              <html lang="es"><head><meta charset="utf-8"><title>ALB-ASG</title></head>
+              <body style="font-family:sans-serif">
+              <h1>CloudComputing Electiva S.A. - Version $APP_VERSION</h1>
+              <p>Respondio la instancia <b>$INSTANCE_ID</b> en la zona <b>$AZ</b> (IP privada $PRIVATE_IP).</p>
+              <p>Ultimo arranque: $(date '+%Y-%m-%d %H:%M:%S %Z')</p>
+              </body></html>
+              EOF
+              echo "[$(date '+%Y-%m-%d %H:%M:%S')] Pagina publicada en $INSTANCE_ID ($AZ)"
+              aws s3 cp $LOG "s3://$BUCKET/logs/deploy/asg-$INSTANCE_ID.log" || true
+              SCRIPT
+              chmod +x /var/lib/cloud/scripts/per-boot/web-setup.sh
+              /var/lib/cloud/scripts/per-boot/web-setup.sh
+            - BucketName: !ImportValue ExamenCC-BucketName
+
+  WebTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !Sub TG-${Owner}
+      VpcId: !Ref VpcId
+      Protocol: HTTP
+      Port: 80
+      TargetType: instance
+      HealthCheckPath: /
+      HealthCheckIntervalSeconds: 15
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      TargetGroupAttributes:
+        - Key: deregistration_delay.timeout_seconds
+          Value: '30'
+
+  WebALB:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: !Sub ALB-${Owner}
+      Type: application
+      Scheme: internet-facing
+      Subnets: !Ref SubnetIds
+      SecurityGroups:
+        - !ImportValue ExamenCC-ALBSGId
+
+  HTTPListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref WebALB
+      Port: 80
+      Protocol: HTTP
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref WebTargetGroup
+
+  WebASG:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    DependsOn: HTTPListener
+    Properties:
+      AutoScalingGroupName: !Sub ASG-${Owner}
+      VPCZoneIdentifier: !Ref SubnetIds
+      LaunchTemplate:
+        LaunchTemplateId: !Ref WebLaunchTemplate
+        Version: !GetAtt WebLaunchTemplate.LatestVersionNumber
+      MinSize: '2'
+      MaxSize: '4'
+      DesiredCapacity: '2'
+      TargetGroupARNs:
+        - !Ref WebTargetGroup
+      HealthCheckType: ELB
+      HealthCheckGracePeriod: 300
+      Tags:
+        - Key: Name
+          Value: !Sub ASG-${Owner}
+          PropagateAtLaunch: true
+
+  WebWarmPool:
+    Type: AWS::AutoScaling::WarmPool
+    Properties:
+      AutoScalingGroupName: !Ref WebASG
+      PoolState: Stopped
+      MinSize: 1
+      MaxGroupPreparedCapacity: 3
+      InstanceReusePolicy:
+        ReuseOnScaleIn: true
+
+Outputs:
+  ALBDNSName:
+    Description: DNS publico del ALB
+    Value: !GetAtt WebALB.DNSName
+  ALBURL:
+    Description: URL de la aplicacion balanceada
+    Value: !Sub http://${WebALB.DNSName}
+  TargetGroupArn:
+    Description: ARN del Target Group
+    Value: !Ref WebTargetGroup
+  ASGName:
+    Description: Nombre del Auto Scaling Group
+    Value: !Ref WebASG
+    Export:
+      Name: ExamenCC-ASGName
+  LaunchTemplateId:
+    Description: ID del Launch Template
+    Value: !Ref WebLaunchTemplate
+    Export:
+      Name: ExamenCC-LaunchTemplateId
+  LaunchTemplateVersion:
+    Description: Version del Launch Template creada por este stack
+    Value: !GetAtt WebLaunchTemplate.LatestVersionNumber

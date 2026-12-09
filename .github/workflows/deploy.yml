@@ -1,0 +1,98 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  OWNER1: Leonardo-Geney          # Integrante 1
+  OWNER2: Jesus-Ojeda          # Integrante 2
+  BUCKET_NAME: s3-leonardo-geney-cloud-ufpso
+
+jobs:
+  deploy:
+    name: Deploy
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: aws-prod
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}   # solo si usan AWS Academy
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Get default VPC and subnets
+        run: |
+          VPC=$(aws ec2 describe-vpcs --filters Name=is-default,Values=true --query 'Vpcs[0].VpcId' --output text)
+          SUBNETS=$(aws ec2 describe-subnets --filters Name=vpc-id,Values=$VPC Name=default-for-az,Values=true \
+            --query 'Subnets[0:2].SubnetId' --output text | tr '\t' ',')
+          echo "VPC_ID=$VPC" >> "$GITHUB_ENV"
+          echo "SUBNET_IDS=$SUBNETS" >> "$GITHUB_ENV"
+          echo "SUBNET_ID=${SUBNETS%%,*}" >> "$GITHUB_ENV"
+          echo "VPC: $VPC | Subredes: $SUBNETS"
+
+      - name: Deploy S3 Stack
+        run: |
+          aws cloudformation deploy --template-file templates/s3.yml \
+            --stack-name S3-$OWNER1 \
+            --parameter-overrides BucketName=$BUCKET_NAME Owner=$OWNER1 \
+            --no-fail-on-empty-changeset
+
+      - name: Upload web app to S3
+        run: |
+          cd web && zip -r ../app.zip . && cd ..
+          aws s3 cp app.zip s3://$BUCKET_NAME/app/app.zip
+          aws s3api put-object --bucket $BUCKET_NAME --key logs/deploy/
+          aws s3api put-object --bucket $BUCKET_NAME --key logs/debug/
+
+      - name: Deploy IAM Stack
+        run: |
+          aws cloudformation deploy --template-file templates/iam.yml \
+            --stack-name IAM-$OWNER1 \
+            --parameter-overrides Owner=$OWNER1 \
+            --capabilities CAPABILITY_NAMED_IAM \
+            --no-fail-on-empty-changeset
+
+      - name: Deploy Security Stack
+        run: |
+          aws cloudformation deploy --template-file templates/security.yml \
+            --stack-name SecurityGroups-$OWNER2 \
+            --parameter-overrides VpcId=$VPC_ID Owner=$OWNER2 \
+            --no-fail-on-empty-changeset
+
+      - name: Deploy EC2 Stack
+        run: |
+          aws cloudformation deploy --template-file templates/ec2.yml \
+            --stack-name EC2-$OWNER1 \
+            --parameter-overrides SubnetId=$SUBNET_ID Owner=$OWNER1 \
+            --no-fail-on-empty-changeset
+
+      - name: Deploy ALB-ASG Stack
+        run: |
+          aws cloudformation deploy --template-file templates/alb-asg.yml \
+            --stack-name ALB-ASG-$OWNER2 \
+            --parameter-overrides VpcId=$VPC_ID SubnetIds=$SUBNET_IDS Owner=$OWNER2 \
+            --no-fail-on-empty-changeset
+
+      - name: Deploy Automation Stack
+        run: |
+          aws cloudformation deploy --template-file templates/automation.yml \
+            --stack-name Automation-$OWNER2 \
+            --parameter-overrides Owner=$OWNER2 \
+            --capabilities CAPABILITY_IAM \
+            --no-fail-on-empty-changeset
+
+      - name: Show Outputs
+        run: |
+          for STACK in S3-$OWNER1 IAM-$OWNER1 SecurityGroups-$OWNER2 EC2-$OWNER1 ALB-ASG-$OWNER2 Automation-$OWNER2; do
+            echo "===== $STACK ====="
+            aws cloudformation describe-stacks --stack-name $STACK \
+              --query 'Stacks[0].Outputs[].[OutputKey,OutputValue]' --output table
+          done
