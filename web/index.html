@@ -5,16 +5,163 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CloudComputing Electiva S.A.</title>
   <style>
-    body { font-family: sans-serif; max-width: 720px; margin: 48px auto; padding: 0 16px; color: #222; }
-    h1 { color: #232f3e; }
-    .tag { display: inline-block; background: #ff9900; color: #fff; padding: 2px 8px; border-radius: 4px; }
+    :root {
+      --bg: #0b1220;
+      --panel: rgba(255, 255, 255, 0.04);
+      --line: rgba(255, 255, 255, 0.09);
+      --text: #e6edf7;
+      --muted: #94a3b8;
+      --orange: #ff9900;
+      --orange-soft: rgba(255, 153, 0, 0.14);
+      --green: #22c55e;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif;
+      background:
+        radial-gradient(900px 500px at 85% -10%, rgba(255, 153, 0, 0.16), transparent 60%),
+        radial-gradient(700px 500px at -10% 30%, rgba(56, 120, 255, 0.14), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.6;
+    }
+    .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+
+    nav { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: 0.2px; }
+    .logo {
+      width: 34px; height: 34px; border-radius: 9px;
+      background: linear-gradient(135deg, var(--orange), #ffb84d);
+      display: grid; place-items: center; color: #1a1a1a; font-weight: 800; font-size: 15px;
+    }
+    .status {
+      display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted);
+      border: 1px solid var(--line); padding: 6px 12px; border-radius: 999px; background: var(--panel);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.18); }
+
+    header { padding: 64px 0 48px; }
+    .tag {
+      display: inline-block; font-size: 13px; font-weight: 600; color: var(--orange);
+      background: var(--orange-soft); border: 1px solid rgba(255, 153, 0, 0.35);
+      padding: 5px 12px; border-radius: 999px; margin-bottom: 22px;
+    }
+    h1 { font-size: clamp(34px, 6vw, 56px); line-height: 1.08; letter-spacing: -1px; font-weight: 800; }
+    h1 span { background: linear-gradient(90deg, var(--orange), #ffd08a); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .lead { margin-top: 18px; max-width: 620px; font-size: 18px; color: var(--muted); }
+    .actions { margin-top: 32px; display: flex; gap: 12px; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px; text-decoration: none; font-weight: 600; font-size: 15px;
+      padding: 12px 20px; border-radius: 10px; transition: transform 0.15s ease, background 0.15s ease;
+    }
+    .btn:hover { transform: translateY(-2px); }
+    .btn-primary { background: var(--orange); color: #111; }
+    .btn-ghost { border: 1px solid var(--line); color: var(--text); background: var(--panel); }
+
+    h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 2px; color: var(--muted); font-weight: 600; margin-bottom: 18px; }
+    section { padding: 28px 0; }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; }
+    .card {
+      background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px;
+      transition: border-color 0.2s ease, transform 0.2s ease;
+    }
+    .card:hover { border-color: rgba(255, 153, 0, 0.45); transform: translateY(-3px); }
+    .icon {
+      width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center;
+      background: var(--orange-soft); color: var(--orange); font-weight: 800; font-size: 13px; margin-bottom: 12px;
+    }
+    .card h3 { font-size: 16px; margin-bottom: 4px; }
+    .card p { font-size: 14px; color: var(--muted); }
+
+    .flow { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+    .step {
+      flex: 1 1 150px; text-align: center; padding: 16px 12px; border-radius: 12px;
+      border: 1px dashed var(--line); background: var(--panel); font-size: 14px;
+    }
+    .step b { display: block; font-size: 15px; color: var(--text); }
+    .step small { color: var(--muted); }
+    .arrow { color: var(--orange); font-size: 20px; }
+
+    .team { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+    .member { display: flex; align-items: center; gap: 14px; }
+    .avatar {
+      width: 52px; height: 52px; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center;
+      font-weight: 800; font-size: 17px; color: #111;
+      background: linear-gradient(135deg, var(--orange), #ffd08a);
+    }
+    .avatar.alt { background: linear-gradient(135deg, #60a5fa, #a5b4fc); }
+    .member h3 { font-size: 17px; }
+    .member p { font-size: 14px; color: var(--muted); }
+    .code { font-family: Consolas, "Courier New", monospace; color: var(--orange); }
+
+    footer {
+      margin-top: 40px; padding: 26px 0 40px; border-top: 1px solid var(--line);
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; font-size: 13px; color: var(--muted);
+    }
   </style>
 </head>
 <body>
-  <span class="tag">EC2 estática + Elastic IP</span>
-  <h1>CloudComputing Electiva S.A.</h1>
-  <p>Aplicación desplegada desde Amazon S3 con CloudFormation y GitHub Actions.</p>
-  <p>Integrantes: Leonardo Geney (CODIGO) y Jesús Ojeda (0192136).</p>
-  <p><a href="status.html">Ver estado de la instancia</a></p>
+  <div class="wrap">
+    <nav>
+      <div class="brand"><div class="logo">CC</div> CloudComputing Electiva S.A.</div>
+      <div class="status"><span class="dot"></span> Servicio en línea</div>
+    </nav>
+
+    <header>
+      <span class="tag">EC2 estática + Elastic IP</span>
+      <h1>Infraestructura en la nube,<br><span>desplegada como código.</span></h1>
+      <p class="lead">Aplicación desplegada desde Amazon S3 con CloudFormation y GitHub Actions. Todo se crea y se elimina de forma automática desde el repositorio.</p>
+      <div class="actions">
+        <a class="btn btn-primary" href="status.html">Ver estado de la instancia &rarr;</a>
+        <a class="btn btn-ghost" href="https://github.com/leogeney/examen-final-cloud" target="_blank" rel="noopener">Repositorio en GitHub</a>
+      </div>
+    </header>
+
+    <section>
+      <h2>Flujo de despliegue</h2>
+      <div class="flow">
+        <div class="step"><b>GitHub</b><small>Pull Request a main</small></div>
+        <span class="arrow">&rarr;</span>
+        <div class="step"><b>GitHub Actions</b><small>Workflow de deploy</small></div>
+        <span class="arrow">&rarr;</span>
+        <div class="step"><b>CloudFormation</b><small>Crea los stacks</small></div>
+        <span class="arrow">&rarr;</span>
+        <div class="step"><b>AWS</b><small>Aplicación en línea</small></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Arquitectura</h2>
+      <div class="grid">
+        <div class="card"><div class="icon">S3</div><h3>Amazon S3</h3><p>Guarda el código de la aplicación y los logs de despliegue.</p></div>
+        <div class="card"><div class="icon">IAM</div><h3>IAM</h3><p>Rol y perfil de instancia con permisos mínimos para leer de S3.</p></div>
+        <div class="card"><div class="icon">EC2</div><h3>EC2 + Elastic IP</h3><p>Servidor web con dirección IP pública fija.</p></div>
+        <div class="card"><div class="icon">SG</div><h3>Security Groups</h3><p>Reglas de red para la instancia, el balanceador y los servidores.</p></div>
+        <div class="card"><div class="icon">ALB</div><h3>ALB + Auto Scaling</h3><p>Reparte el tráfico y ajusta el número de instancias.</p></div>
+        <div class="card"><div class="icon">&lambda;</div><h3>Automation</h3><p>Lambda que crea la versión 2 de la plantilla de lanzamiento.</p></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Integrantes</h2>
+      <div class="team">
+        <div class="card member">
+          <div class="avatar">LG</div>
+          <div><h3>Leonardo Geney</h3><p>Código <span class="code">0192210</span> · S3, IAM, EC2 y deploy</p></div>
+        </div>
+        <div class="card member">
+          <div class="avatar alt">JO</div>
+          <div><h3>Jesús Ojeda</h3><p>Código <span class="code">0192136</span> · Security, ALB-ASG, Automation y destroy</p></div>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <span>Electiva Cloud Computing · UFPSO</span>
+      <span>Amazon Web Services · us-east-1</span>
+    </footer>
+  </div>
 </body>
 </html>
